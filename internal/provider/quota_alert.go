@@ -99,7 +99,7 @@ func dueAlerts(qs []SubscriptionQuota, marks map[string]alertMark, pct int, bal 
 			if w.Aside && !toldAside(w) {
 				continue // using it up doesn't stop the account
 			}
-			key := alertPrefix(q) + "w|" + w.Name + "|" + w.Model
+			key := windowAlertPrefix(q, w) + "w|" + w.Name + "|" + w.Model
 			seen[key] = true
 			resets := w.ResetsAt
 			if resets == nil && w.ResetSecs > 0 {
@@ -190,7 +190,7 @@ func dueReminders(qs []SubscriptionQuota, marks map[string]alertMark, lead time.
 				t := now.Add(time.Duration(w.ResetSecs) * time.Second)
 				at = &t
 			}
-			if at == nil || !due(alertPrefix(q)+"r|"+w.Name+"|"+w.Model, *at) {
+			if at == nil || !due(windowAlertPrefix(q, w)+"r|"+w.Name+"|"+w.Model, *at) {
 				continue
 			}
 			out = append(out, QuotaAlert{Provider: q.Provider, Name: q.Name, User: q.User, Window: w.Name, Group: w.Group, Used: w.Used, ResetsAt: at, Kind: "renews"})
@@ -222,6 +222,13 @@ func dueReminders(qs []SubscriptionQuota, marks map[string]alertMark, lead time.
 // would be told every day.
 func lapsesAlone(w QuotaWindow) bool {
 	return w.RunsOutAt != nil && w.RunsOut > 0 && w.Aside && !w.Text && w.ResetsAt == nil && w.ResetSecs <= 0 && w.Span <= 0
+}
+
+func windowAlertPrefix(q SubscriptionQuota, w QuotaWindow) string {
+	if w.SharedID != "" {
+		return q.Provider + "|shared:" + w.SharedID + "|"
+	}
+	return alertPrefix(q)
 }
 
 // alertPrefix begins the keys of one card's marks: its provider and account.

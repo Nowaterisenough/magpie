@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -45,6 +46,14 @@ type QuotaGroup struct {
 	Models []string `json:"models,omitempty"`
 	// StatsOnly: shown and kept, never holding the key when used up.
 	StatsOnly bool `json:"statsOnly,omitempty"`
+	// SharedBy is "*" for all keys or the response path to the account ID.
+	SharedBy  string `json:"sharedBy,omitempty"`
+	Placement string `json:"placement,omitempty"`
+	// Optional key exchange at a path on this group's origin.
+	LoginPath   string `json:"loginPath,omitempty"`
+	KeyField    string `json:"keyField,omitempty"`
+	TokenField  string `json:"tokenField,omitempty"`
+	TokenHeader string `json:"tokenHeader,omitempty"`
 	// Alert is the share, in percent, it is told of at; 0 follows the
 	// usage alert set in Settings.
 	Alert int `json:"alert,omitempty"`
@@ -76,6 +85,14 @@ func normalQuotaGroups(gs []QuotaGroup) []QuotaGroup {
 		g.Limit = strings.TrimSpace(g.Limit)
 		g.URL = strings.TrimSpace(g.URL)
 		g.Reset = strings.TrimSpace(g.Reset)
+		g.SharedBy = strings.TrimSpace(g.SharedBy)
+		g.LoginPath = strings.TrimSpace(g.LoginPath)
+		g.KeyField = strings.TrimSpace(g.KeyField)
+		g.TokenField = strings.TrimSpace(g.TokenField)
+		g.TokenHeader = strings.TrimSpace(g.TokenHeader)
+		if !slices.Contains([]string{"account", "summary", "both"}, g.Placement) {
+			g.Placement = ""
+		}
 		if g.Name == "" || g.Used == "" || seen[strings.ToLower(g.Name)] {
 			continue
 		}
@@ -160,9 +177,9 @@ func readQuotaGroups(ctx context.Context, p Provider, seen balanceSeen) ([]Quota
 	if q.BalanceURL != "" {
 		mainMethod, _ = balanceMethodOf(q.BalanceMethod)
 	}
-	replies := map[string][]byte{}
+	replies := map[groupRequest][]byte{}
 	if seen.body != nil {
-		replies[mainMethod+" "+src.url] = seen.body
+		replies[groupRequest{method: mainMethod, url: src.url}] = seen.body
 	}
 	now := time.Now()
 	out := make([]QuotaWindow, 0, len(p.QuotaGroups))
@@ -179,7 +196,8 @@ func readQuotaGroups(ctx context.Context, p Provider, seen balanceSeen) ([]Quota
 				return nil, fmt.Errorf("%s: %w", g.Name, err)
 			}
 		}
-		b, ok := replies[method+" "+u]
+		request := groupRequest{method: method, url: u, login: g.LoginPath, keyField: g.KeyField, tokenField: g.TokenField, header: g.TokenHeader}
+		b, ok := replies[request]
 		if !ok {
 			// the provider's token goes only to its Balance URL's host
 			gsrc := balanceSource{url: u}
@@ -187,10 +205,21 @@ func readQuotaGroups(ctx context.Context, p Provider, seen balanceSeen) ([]Quota
 				gsrc.token = src.token
 			}
 			var err error
-			if b, err = balanceAsk(ctx, q, gsrc, u, method); err != nil {
+			read := func() ([]byte, error) {
+				if request.login != "" || request.keyField != "" || request.tokenField != "" || request.header != "" {
+					return request.readWithLogin(ctx, q.Key)
+				}
+				return balanceAsk(ctx, q, gsrc, u, method)
+			}
+			if g.SharedBy == "*" && seen.shared != nil {
+				b, err = seen.shared.read(p.ID, request, read)
+			} else {
+				b, err = read()
+			}
+			if err != nil {
 				return nil, fmt.Errorf("%s: %w", g.Name, err)
 			}
-			replies[method+" "+u] = b
+			replies[request] = b
 		}
 		w, err := quotaGroupWindow(g, b, now)
 		if err != nil {
@@ -203,7 +232,27 @@ func readQuotaGroups(ctx context.Context, p Provider, seen balanceSeen) ([]Quota
 
 // quotaGroupWindow is g read from b, its reply, at now.
 func quotaGroupWindow(g QuotaGroup, b []byte, now time.Time) (QuotaWindow, error) {
-	w := QuotaWindow{Name: g.Name, Group: true, Aside: g.StatsOnly, AlertAt: g.Alert, Span: quotaGroupPeriods[g.Period]}
+	w := QuotaWindow{Name: g.Name, Group: true, Aside: g.StatsOnly, AlertAt: g.Alert, Span: quotaGroupPeriods[g.Period], Placement: g.Placement}
+	switch g.SharedBy {
+	case "":
+	case "*":
+		w.SharedID = "*"
+	default:
+		id, err := readBalanceValue(b, g.SharedBy)
+		if err != nil {
+			return w, err
+		}
+		switch v := id.(type) {
+		case string:
+			if strings.TrimSpace(v) == "" {
+				return w, errors.New("empty shared account ID")
+			}
+		case float64:
+		default:
+			return w, errors.New("expected a shared account ID")
+		}
+		w.SharedID = keyTag("account", fmt.Sprint(id))
+	}
 	used, sign, percent, err := readBalanceNumber(b, g.Used)
 	if err != nil {
 		return w, err
@@ -292,4 +341,16 @@ func periodEnd(period string, now time.Time) time.Time {
 		return time.Date(now.Year(), now.Month()+1, 1, 0, 0, 0, 0, time.Local)
 	}
 	return day.AddDate(0, 0, 1)
+}
+
+// One refresh owns the cache. Per-key requests never enter it.
+type sharedGroupReads struct{ calls sync.Map }
+
+func (s *sharedGroupReads) read(provider string, r groupRequest, ask func() ([]byte, error)) ([]byte, error) {
+	key := struct {
+		provider string
+		request  groupRequest
+	}{provider, r}
+	call, _ := s.calls.LoadOrStore(key, sync.OnceValues(ask))
+	return call.(func() ([]byte, error))()
 }

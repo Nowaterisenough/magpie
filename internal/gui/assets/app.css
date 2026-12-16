@@ -4682,6 +4682,7 @@ body:not(.side-nav) #addSheet > .row-head.stuck::before { opacity: 1; box-shadow
 .editor .qg-in { display: grid; grid-template-columns: fit-content(96px) minmax(0, 1fr); gap: 8px 10px; align-items: first baseline; }
 .editor .qg-in > label { padding-top: 0; }
 .editor .qg-adv { margin: 0; }
+.editor .qg-login { grid-column: 1 / -1; margin: 0; }
 .editor .qg-adv > .qg-in { margin-top: 8px; }
 .editor .qg .sess-pick { max-width: 100%; justify-self: start; }
 .editor .pair.qg-alert input { flex: 0 1 88px; width: 88px; min-width: 0; }

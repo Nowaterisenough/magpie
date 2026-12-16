@@ -51,6 +51,9 @@ const providerUsage = `usage:
                                           quota.<name>.url=… quota.<name>.method=GET|POST quota.<name>.reset=…
                                           quota.<name>.period=day|week|month quota.<name>.models=a,b
                                           quota.<name>.stats=true quota.<name>.alert=80
+                                          quota.<name>.sharedBy=*|field quota.<name>.placement=summary|account|both
+                                          quota.<name>.loginPath=/login quota.<name>.keyField=apiKey
+                                          quota.<name>.tokenField=data.token quota.<name>.tokenHeader=X-Session
                                           (an allowance the vendor keeps apart under this key; quota.<name>= with
                                           an empty value removes one)
                                           codex=as-sent sends Codex's Responses requests as Codex sent them
@@ -2037,6 +2040,23 @@ func setQuotaGroupPair(p *provider.Provider, rest, value string, edits map[strin
 		default:
 			return fmt.Errorf("quota.%s.method=GET|POST, not %q", name, value)
 		}
+	case "sharedby":
+		g.SharedBy = value
+	case "placement":
+		switch v := strings.ToLower(strings.TrimSpace(value)); v {
+		case "", "account", "summary", "both":
+			g.Placement = v
+		default:
+			return fmt.Errorf("quota.%s.placement=account|summary|both or empty for auto", name)
+		}
+	case "loginpath":
+		g.LoginPath = value
+	case "keyfield":
+		g.KeyField = value
+	case "tokenfield":
+		g.TokenField = value
+	case "tokenheader":
+		g.TokenHeader = value
 	case "reset":
 		g.Reset = value
 	case "period":
@@ -2076,7 +2096,7 @@ func setQuotaGroupPair(p *provider.Provider, rest, value string, edits map[strin
 }
 
 func quotaGroupField(field string) bool {
-	return slices.Contains([]string{"used", "limit", "url", "method", "reset", "period", "models", "stats", "alert"}, strings.ToLower(field))
+	return slices.Contains([]string{"used", "limit", "url", "method", "reset", "period", "models", "stats", "alert", "sharedby", "placement", "loginpath", "keyfield", "tokenfield", "tokenheader"}, strings.ToLower(field))
 }
 
 func quotaGroupText(g provider.QuotaGroup) string {
@@ -2090,6 +2110,15 @@ func quotaGroupText(g provider.QuotaGroup) string {
 			url = g.Method + " " + url
 		}
 		parts = append(parts, "URL "+url)
+	}
+	if g.SharedBy != "" {
+		parts = append(parts, "sharedBy "+g.SharedBy)
+	}
+	if g.Placement != "" {
+		parts = append(parts, "placement "+g.Placement)
+	}
+	if g.LoginPath != "" {
+		parts = append(parts, "loginPath "+g.LoginPath, "keyField "+g.KeyField, "tokenField "+g.TokenField, "tokenHeader "+g.TokenHeader)
 	}
 	if g.Reset != "" {
 		parts = append(parts, "reset "+g.Reset)

@@ -91,6 +91,26 @@ folded Advanced step. A group's name is shown as typed, never translated
 `TestQuotaGroupsOnTheCard`, `TestQuotaGroupsHoldOnlyTheirModels`,
 `TestQuotaGroupsKeptInHistory`, `TestQuotaGroupAlerts`,
 [`quota-groups.test.cjs`](../../internal/gui/tests/quota-groups.test.cjs).
+
+On a multi-key card, `quota.<name>.placement` selects the account rows
+(`account`), the aggregate (`summary`) or `both`. Automatic placement keeps
+independent windows on both and puts shared ones in the aggregate. A row
+stays on its account if it has no visible aggregate, including a single
+key and a row beyond the tray's limit. [quotaall.js](../../internal/gui/assets/quotaall.js)
+uses the latest valid reading per pool. `sharedBy=*` declares a single pool
+for the provider and coalesces a separate group request during one refresh.
+A response field in `sharedBy` identifies the upstream account per key.
+Its fingerprint groups the readings and alerts. Each key still carries the
+window for its own routing, history and statistics-only setting.
+
+For services that require a key exchange, [groupRequest.readWithLogin](../../internal/provider/quota_group_request.go)
+POSTs the key as the JSON property `keyField` to `loginPath` on the group's
+origin. It reads `tokenField` from that response and sets `tokenHeader`
+on the group query. The token lives only for that query. The editor's
+Check balance uses the same path. `TestSharedQuotaGroupReadsOnce` and
+[usage-all-accounts.test.cjs](../../internal/gui/tests/usage-all-accounts.test.cjs)
+cover three keys sharing a week above independent daily caps.
+
 A source of quotas kept as a provider of its own (a relay's quota card, a
 plugin's, a sub2api balance) can instead be shown inside another
 provider's card on Usage › Overview, with that provider's calls in the

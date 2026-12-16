@@ -136,8 +136,10 @@ type QuotaWindow struct {
 	// Group is set on a custom provider's quota group (quota_groups.go),
 	// and AlertAt on one with an alert share of its own, which the usage
 	// alert tells it at in place of Settings' (dueAlerts).
-	Group   bool `json:"group,omitempty"`
-	AlertAt int  `json:"alertAt,omitempty"`
+	Group     bool   `json:"group,omitempty"`
+	AlertAt   int    `json:"alertAt,omitempty"`
+	SharedID  string `json:"sharedID,omitempty"`  // one allowance across keys of this provider
+	Placement string `json:"placement,omitempty"` // summary, account or both on multi-account cards
 	// Credits is set on each window of a ChatGPT account that holds
 	// credits (has_credits with a balance left, or unlimited): using the
 	// window up doesn't stop it, the vendor spends the credits instead

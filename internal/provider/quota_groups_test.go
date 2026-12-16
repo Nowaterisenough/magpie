@@ -354,3 +354,75 @@ func TestPeriodEnd(t *testing.T) {
 		t.Errorf("Monday: %v", got)
 	}
 }
+
+func TestSharedQuotaGroupReadsOnce(t *testing.T) {
+	keyLimitsHome(t)
+	var mu sync.Mutex
+	var logins, stats int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch r.URL.Path {
+		case "/daily":
+			json.NewEncoder(w).Encode(map[string]int{"used": 20, "left": 80})
+		case "/login":
+			logins++
+			var in map[string]string
+			if r.Method != "POST" || json.NewDecoder(r.Body).Decode(&in) != nil || in["apiKey"] == "" {
+				t.Error("missing key POST")
+			}
+			w.Write([]byte(`{"data":{"token":"temporary"}}`))
+		case "/week":
+			stats++
+			if r.Header.Get("X-Session") != "temporary" || r.Header.Get("Authorization") != "" || r.Method != "GET" {
+				t.Error("weekly query needs its own session")
+			}
+			w.Write([]byte(`{"data":{"windows":{
+    "weekly":{"minutes":10080,"percent":51,"reset":"2026-12-22T01:26:24Z"},
+    "short":{"minutes":300,"percent":92}
+   }}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	p := Provider{
+		ID: "relay", Name: "Relay", Key: "one", Keys: []KeyAccount{{Key: "two"}, {Key: "three"}},
+		Chat: srv.URL + "/v1", BalanceURL: srv.URL + "/daily", BalancePath: "left",
+	}
+	const groups = `[
+  {"name":"Day", "used":"used", "limit":"100", "placement":"account"},
+  {
+   "name":"Week", "used":"(max(data.windows.*[minutes=10080].percent)/100)%",
+   "reset":"data.windows.*[minutes=10080].reset", "placement":"summary",
+   "sharedBy":"*", "loginPath":"/login", "keyField":"apiKey",
+   "tokenField":"data.token", "tokenHeader":"X-Session", "statsOnly":true
+  }
+ ]`
+	if err := json.Unmarshal([]byte(groups), &p.QuotaGroups); err != nil {
+		t.Fatal(err)
+	}
+	p.QuotaGroups[1].URL = srv.URL + "/week"
+	if err := Save(p); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	for _, q := range KeyBalances(context.Background()) {
+		if q.Provider != p.ID {
+			continue
+		}
+		n++
+		if q.Error != "" || len(q.Windows) != 2 || q.Windows[1].Used != 51 || q.Windows[1].ResetsAt == nil || !q.Windows[1].Aside {
+			t.Fatalf("weekly reading: %+v", q)
+		}
+		b, _ := json.Marshal(q.Windows)
+		if !bytes.Contains(b, []byte(`"sharedID":"*"`)) || !bytes.Contains(b, []byte(`"placement":"account"`)) || bytes.Contains(b, []byte("temporary")) {
+			t.Fatalf("shared group metadata: %s", b)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if n != 3 || logins != 1 || stats != 1 {
+		t.Fatalf("got %d cards, %d logins, %d weekly requests", n, logins, stats)
+	}
+}
