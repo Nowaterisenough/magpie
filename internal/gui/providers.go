@@ -2666,6 +2666,10 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 			// QuotaGroups are a custom provider's named allowances
 			// (quotagroups.js), [] for none; left out, they are kept
 			QuotaGroups *[]provider.QuotaGroup `json:"quotaGroups"`
+			QuotaLogin  *struct {
+				Group string `json:"group"`
+				URL   string `json:"url"`
+			} `json:"quotaLogin"`
 			// LibraryShared, on a Remote magpie, is the switch for its
 			// Library's skills and prompts (library.SetBorrow)
 			LibraryShared *bool `json:"libraryShared"`
@@ -4196,6 +4200,21 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 				return
 			}
 			writeJSON(rw, map[string]any{"results": got})
+			return
+		case "quota-login":
+			if !loopbackPeer(r.RemoteAddr) || req.QuotaLogin == nil {
+				http.Error(rw, "quota login approval requires the local editor", http.StatusForbidden)
+				return
+			}
+			p, err := provider.Find(in.ID)
+			if err == nil {
+				err = provider.SetQuotaLogin(*p, req.QuotaLogin.Group, req.QuotaLogin.URL)
+			}
+			if err != nil {
+				fail(rw, err)
+				return
+			}
+			writeJSON(rw, map[string]bool{"ok": true})
 			return
 		case "balance":
 			// the editor's check of a balance as it stands in the form,

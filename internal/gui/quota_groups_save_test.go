@@ -51,3 +51,32 @@ func TestProviderSaveQuotaGroups(t *testing.T) {
 		t.Errorf("sent as none: %+v", got)
 	}
 }
+
+func TestQuotaLoginApprovalFromLocalEditor(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	g := provider.QuotaGroup{Name: "Week", URL: "https://quota.example/week", LoginPath: "/login", KeyField: "apiKey", TokenField: "token", TokenHeader: "X-Session", Used: "percent%"}
+	if err := provider.Save(provider.Provider{ID: "relay", Name: "Relay", Key: "fixture-key", Chat: "https://relay.example/v1", QuotaGroups: []provider.QuotaGroup{g}}); err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	providerRoutes(mux, nil)
+	post := func(peer, login string) int {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("POST", "/api/provider/quota-login", strings.NewReader(`{"id":"relay","quotaLogin":{"group":"Week","url":"`+login+`"}}`))
+		r.RemoteAddr = peer
+		mux.ServeHTTP(w, r)
+		return w.Code
+	}
+	const local = "127.0.0.1:1234"
+	const url = "https://quota.example/login"
+	if post("192.0.2.1:1234", url) != http.StatusForbidden {
+		t.Error("remote approval")
+	}
+	if post(local, "https://other.example/login") == http.StatusOK {
+		t.Error("approved a different address")
+	}
+	if post(local, url) != http.StatusOK || post(local, "") != http.StatusOK {
+		t.Error("local approval or revocation failed")
+	}
+}

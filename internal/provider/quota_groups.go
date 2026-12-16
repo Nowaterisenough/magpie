@@ -196,7 +196,10 @@ func readQuotaGroups(ctx context.Context, p Provider, seen balanceSeen) ([]Quota
 				return nil, fmt.Errorf("%s: %w", g.Name, err)
 			}
 		}
-		request := groupRequest{method: method, url: u, login: g.LoginPath, keyField: g.KeyField, tokenField: g.TokenField, header: g.TokenHeader}
+		request := g.request(u, method)
+		if g.needsLogin() && (g.URL == "" || !g.loginAllowed(p.ID, q.Key)) {
+			return nil, fmt.Errorf("%s: authorize the saved quota login on this device", g.Name)
+		}
 		b, ok := replies[request]
 		if !ok {
 			// the provider's token goes only to its Balance URL's host
@@ -206,7 +209,7 @@ func readQuotaGroups(ctx context.Context, p Provider, seen balanceSeen) ([]Quota
 			}
 			var err error
 			read := func() ([]byte, error) {
-				if request.login != "" || request.keyField != "" || request.tokenField != "" || request.header != "" {
+				if g.needsLogin() {
 					return request.readWithLogin(ctx, q.Key)
 				}
 				return balanceAsk(ctx, q, gsrc, u, method)
@@ -223,6 +226,10 @@ func readQuotaGroups(ctx context.Context, p Provider, seen balanceSeen) ([]Quota
 		}
 		w, err := quotaGroupWindow(g, b, now)
 		if err != nil {
+			if g.needsLogin() {
+				// Field parsers may quote a value returned by the service.
+				return nil, fmt.Errorf("%s: invalid quota fields in authenticated response", g.Name)
+			}
 			return nil, fmt.Errorf("%s: %w", g.Name, err)
 		}
 		out = append(out, w)

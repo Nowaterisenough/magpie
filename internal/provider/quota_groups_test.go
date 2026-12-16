@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -355,6 +357,10 @@ func TestPeriodEnd(t *testing.T) {
 	}
 }
 
+type quotaTestTransport func(*http.Request) (*http.Response, error)
+
+func (f quotaTestTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
 func TestSharedQuotaGroupReadsOnce(t *testing.T) {
 	keyLimitsHome(t)
 	var mu sync.Mutex
@@ -402,9 +408,26 @@ func TestSharedQuotaGroupReadsOnce(t *testing.T) {
 	if err := json.Unmarshal([]byte(groups), &p.QuotaGroups); err != nil {
 		t.Fatal(err)
 	}
-	p.QuotaGroups[1].URL = srv.URL + "/week"
+	p.QuotaGroups[1].URL = "https://quota.example/week"
 	if err := Save(p); err != nil {
 		t.Fatal(err)
+	}
+	if err := SetQuotaLogin(p, "Week", "https://quota.example/login"); err != nil {
+		t.Fatal(err)
+	}
+	old := quotaLoginClient
+	t.Cleanup(func() { quotaLoginClient = old })
+	quotaLoginClient = func() *http.Client {
+		c := newQuotaLoginClient()
+		c.Transport = quotaTestTransport(func(req *http.Request) (*http.Response, error) {
+			if req.URL.Host != "quota.example" || req.URL.Scheme != "https" {
+				t.Errorf("unexpected quota destination")
+			}
+			out := httptest.NewRecorder()
+			srv.Config.Handler.ServeHTTP(out, req)
+			return out.Result(), nil
+		})
+		return c
 	}
 	var n int
 	for _, q := range KeyBalances(context.Background()) {
@@ -424,5 +447,72 @@ func TestSharedQuotaGroupReadsOnce(t *testing.T) {
 	defer mu.Unlock()
 	if n != 3 || logins != 1 || stats != 1 {
 		t.Fatalf("got %d cards, %d logins, %d weekly requests", n, logins, stats)
+	}
+}
+
+func TestQuotaLoginRequiresLocalApproval(t *testing.T) {
+	keyLimitsHome(t)
+	srv, asked := quotaGroupServer(t, func() string { return quotaGroupMonth }, func() string { return quotaGroupOverseas("12") })
+	p := quotaGroupRelay(srv)
+	g := &p.QuotaGroups[1]
+	g.LoginPath, g.KeyField, g.TokenField, g.TokenHeader = "/login", "apiKey", "token", "X-Session"
+	_, _, _, err := BalanceWithGroups(context.Background(), p)
+	if err == nil || len(asked()) != 1 {
+		t.Fatalf("a disabled login must leave only the ordinary balance query, got %d requests", len(asked()))
+	}
+}
+
+func TestQuotaLoginGrantScope(t *testing.T) {
+	keyLimitsHome(t)
+	g := QuotaGroup{Name: "Week", URL: "https://quota.example/week", LoginPath: "/login", KeyField: "key", TokenField: "token", TokenHeader: "X-Session", Used: "percent%"}
+	p := Provider{ID: "relay", Key: "sample-active-key", QuotaGroups: []QuotaGroup{g}}
+	if err := SetQuotaLogin(p, g.Name, "https://quota.example/login"); err != nil {
+		t.Fatal(err)
+	}
+	if !g.loginAllowed(p.ID, p.Key) || g.loginAllowed(p.ID, "new-key") || g.loginAllowed("second", p.Key) {
+		t.Fatal("grant must match the approved key and provider")
+	}
+	b, err := os.ReadFile(quotaGrantPath(p.ID, g.Name))
+	if err != nil || bytes.Contains(b, []byte(p.Key)) || bytes.Contains(b, []byte(g.URL)) {
+		t.Fatal("expected a digest-only local grant")
+	}
+	changed := g
+	changed.URL = "https://other.example/week"
+	if changed.loginAllowed(p.ID, p.Key) {
+		t.Fatal("the new service needs consent")
+	}
+	if err := SetQuotaLogin(p, g.Name, ""); err != nil || g.loginAllowed(p.ID, p.Key) {
+		t.Fatal("revocation must disable the next login")
+	}
+}
+
+func TestQuotaLoginPublicAddressesOnly(t *testing.T) {
+	public := netip.MustParseAddr("1.1.1.1")
+	if !publicQuotaAnswers([]netip.Addr{public}) || publicQuotaAnswers(nil) {
+		t.Fatal("require a public address")
+	}
+	for _, s := range []string{"127.0.0.1", "10.0.0.1", "::1", "fe80::1", "192.0.2.1", "::ffff:192.168.0.1"} {
+		if publicQuotaAnswers([]netip.Addr{public, netip.MustParseAddr(s)}) {
+			t.Error("mixed DNS response should be rejected")
+		}
+	}
+}
+
+func TestQuotaLoginErrorsArePrivate(t *testing.T) {
+	for _, code := range []int{200, 302, 403, 429} {
+		c := newQuotaLoginClient()
+		calls := 0
+		c.Transport = quotaTestTransport(func(req *http.Request) (*http.Response, error) {
+			calls++
+			return &http.Response{Request: req, StatusCode: code, Status: "private-response", Header: http.Header{"Location": {"/other"}}, Body: io.NopCloser(strings.NewReader("private-response"))}, nil
+		})
+		req, err := http.NewRequest(http.MethodGet, "https://quota.example/query", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = sendQuotaRequest(c, req)
+		if calls != 1 || err == nil || strings.Contains(err.Error(), "private-response") {
+			t.Fatalf("HTTP %d: unexpected error or redirect", code)
+		}
 	}
 }

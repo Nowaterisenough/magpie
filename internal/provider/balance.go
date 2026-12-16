@@ -2129,11 +2129,6 @@ func balanceAsk(ctx context.Context, p Provider, src balanceSource, u, method st
 			req.Header.Set(k, withBalanceKey(v, p.Key, false))
 		}
 	}
-	return sendBalanceRequest(req, p, src, false)
-}
-
-func sendBalanceRequest(req *http.Request, p Provider, src balanceSource, private bool) ([]byte, error) {
-	ctx := req.Context()
 	req.Header.Set("Accept", "application/json")
 	if err := balanceReadLimits.take(ctx, req.URL.String()); err != nil {
 		return nil, err
@@ -2155,13 +2150,7 @@ func sendBalanceRequest(req *http.Request, p Provider, src balanceSource, privat
 	} else {
 		balanceReadLimits.clear(req.URL.String())
 	}
-	if private && res.StatusCode >= 300 {
-		return nil, errors.New(res.Status)
-	}
 	if msg, refused := balanceRefusal(b); refused {
-		if private {
-			return nil, errors.New("quota query declined")
-		}
 		// said as the relay says it, whatever the status: not a field
 		// missing from a reply that was never the balance
 		msg = newAPIUserHint(msg)

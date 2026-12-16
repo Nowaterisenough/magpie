@@ -36,6 +36,7 @@ import (
 var amber = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#B45309", Dark: "#F2B544"})
 
 const providerUsage = `usage:
+  magpie provider quota-login <id> <group> <full-login-URL|off>  authorize on this device or revoke
   magpie providers                        list providers, keys and who uses them
   magpie presets                          list the vendors magpie knows out of the box
   magpie provider <id>                    show one provider and its models
@@ -632,6 +633,19 @@ func providerCmd(args []string) error {
 			return err
 		}
 		return showProvider(*p)
+	case "quota-login":
+		if len(rest) != 3 || rest[2] == "" {
+			return fmt.Errorf("magpie provider quota-login <id> <group> <full-login-URL|off>")
+		}
+		p, err := provider.Find(rest[0])
+		if err != nil {
+			return err
+		}
+		login := rest[2]
+		if login == "off" {
+			login = ""
+		}
+		return provider.SetQuotaLogin(*p, rest[1], login)
 	case "add":
 		return addProvider(rest)
 	case "set":

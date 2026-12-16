@@ -106,8 +106,26 @@ window for its own routing, history and statistics-only setting.
 For services that require a key exchange, [groupRequest.readWithLogin](../../internal/provider/quota_group_request.go)
 POSTs the key as the JSON property `keyField` to `loginPath` on the group's
 origin. It reads `tokenField` from that response and sets `tokenHeader`
-on the group query. The token lives only for that query. The editor's
-Check balance uses the same path. `TestSharedQuotaGroupReadsOnce` and
+on the group query. The token lives only for that query. Use `Authorization`
+for a bearer token or a custom X- header. Forwarding headers are excluded.
+
+After saving the group, use **Allow saved login** in the local editor or
+`magpie provider quota-login <id> <group> <full-login-URL>`. Revoke it
+in the same place or use `off` in place of the URL. A [device grant](../../internal/provider/quota_login_grant.go)
+records a digest for each active key and the saved group in the local cache.
+The editor's Check balance and scheduled reads require the same grant.
+An imported group needs approval on a new device. Clearing the local cache
+also clears the grant. Revocation applies to subsequent queries.
+
+The [exchange transport](../../internal/provider/quota_login_network.go)
+uses direct HTTPS on port 443, validates every DNS result with netguard,
+connects to a checked address with normal hostname verification and
+refuses redirects. Both paths must be literal, without a query or fragment.
+This login mode excludes private networks, custom routing and proxies.
+The request pair has a 15-second deadline and a 1 MiB limit per reply.
+Errors expose local messages and HTTP codes only.
+
+`TestSharedQuotaGroupReadsOnce` and
 [usage-all-accounts.test.cjs](../../internal/gui/tests/usage-all-accounts.test.cjs)
 cover three keys sharing a week above independent daily caps.
 

@@ -102,6 +102,34 @@ window.quotaGroupFields = function (p) {
     const [login, loginFields] = advFold({ cls: "qg-login", inner: "qg-in", label: t("Query login") });
     loginFields.append(...text(g, "loginPath", "/login", t("Login path")), ...text(g, "keyField", "apiKey", t("Key field")),
       ...text(g, "tokenField", "data.token", t("Token field")), ...text(g, "tokenHeader", "X-Session", t("Token header")));
+    if (p?.id) {
+      const controls = el("div", "pair wrap");
+      const result = el("div", "bal-res");
+      const action = (label, allow) => {
+        const button = el("button", "text action", t(label));
+        button.type = "button";
+        button.onclick = async () => {
+          try {
+            const group = g.name.trim();
+            let url = "";
+            if (allow) {
+              url = new URL(g.url).origin + (g.loginPath || "");
+              const message = t("Active keys can be sent directly to {url} for quota checks on this device.", { url });
+              if (!await confirmAction(t("Allow quota login?"), message, t(label))) return;
+            }
+            await api("provider/quota-login", { id: p.id, quotaLogin: { group, url } });
+            result.className = "bal-res ok";
+            result.textContent = t(allow ? "Quota login allowed" : "Quota login revoked");
+          } catch (e) {
+            result.className = "bal-res bad";
+            result.textContent = e.message;
+          }
+        };
+        return button;
+      };
+      controls.append(action("Allow saved login", true), action("Revoke", false), result);
+      loginFields.append(...field(t("This device"), controls));
+    }
     inner.append(login);
     c.append(top, grid, el("div", "bal-res qg-res"), fold);
     return c;
