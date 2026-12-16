@@ -277,3 +277,29 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     });
   }
 }
+
+for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  test(`${engine}: shared week above separate daily key limits`, async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+    t.after(() => browser.close());
+    const cards = () => [22, 65, 15].map((used, i) => ({
+      provider: "relay", name: "Relay", icon: "generic", user: "Key " + (i + 1), readAt: iso(now + i),
+      windows: [
+        { name: "Daily cap", used, limit: 500, amount: used * 5, group: true, placement: "account" },
+        { name: "Shared week", used: 49 + i, limit: 100, amount: 49 + i, group: true, sharedID: "*", placement: "summary" },
+      ],
+    }));
+    const { page, errors } = await open(browser, "en", "dark", "panel", "http://magpie.test/?mode=panel", 440, 760, cards);
+    await page.locator('#ptabs [data-ptab="usage"]').click();
+    const panel = page.locator("#panelQuota");
+    await panel.locator(".pq-all").waitFor();
+    assert.deepEqual(await panel.locator(".quota-all-name").allTextContents(), ["Shared week"]);
+    assert.match(await panel.locator(".quota-all-n").textContent(), /51 \/ 100/);
+    await panel.locator('.pq-group .pq-more[aria-expanded="false"]').click();
+    await panel.locator(".pq-foot .pq-compact").click();
+    await panel.locator(".pq-compact-card").first().waitFor();
+    assert.deepEqual(await panel.locator(".pc-name").allTextContents(), Array(3).fill("Daily cap"));
+    assert.deepEqual(await panel.locator(".pc-pct").allTextContents(), ["22%", "65%", "15%"]);
+    assert.deepEqual(errors, []);
+  });
+}

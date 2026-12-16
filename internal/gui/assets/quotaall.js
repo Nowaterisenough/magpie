@@ -69,9 +69,18 @@ function mergeQuotas(subs, now = Date.now()) {
   const by = new Map();
   // the window whatever its kind: who reports a figure of it (has)
   const idOf = (w) => JSON.stringify([w.name, w.family || "", w.pool || "", w.unit || ""]);
+  // One shared allowance may be reported by several keys. Take the most
+  // recent valid reading, counting a different upstream account separately.
+  const latest = new Map();
+  const keyOf = (q, w) => JSON.stringify([q.from, q.provider, idOf(w), w.sharedID]);
+  for (const q of read) for (const w of q.windows || []) {
+    if (!w.sharedID || w.text || w.notReadSince || q.asOf && w.resetsAt && Date.parse(w.resetsAt) <= now) continue;
+    const k = keyOf(q, w), at = Date.parse(q.readAt || q.asOf) || 0;
+    if (!latest.has(k) || at > latest.get(k).at) latest.set(k, { w, at });
+  }
   const has = new Map();
   const entry = (q, w) => {
-    if (w.text) return null;
+    if (w.text || w.placement === "account") return null;
     const kind = w.unlimited ? "u" : w.limit > 0 ? "c" : w.balance != null ? "b" : w.used != null ? "p:" + (q.plan || "") : "";
     if (!kind) return null;
     const k = JSON.stringify([w.name, w.family || "", w.pool || "", w.unit || "", kind]);
@@ -106,6 +115,7 @@ function mergeQuotas(subs, now = Date.now()) {
       // two weeks ago read "100% left" of their 5 hours
       const span = q.asOf && !w.resetsAt && kind[0] === "p" ? windowSpan(w.name) : 0;
       if (w.notReadSince || q.asOf && w.resetsAt && Date.parse(w.resetsAt) <= now || span && now - Date.parse(q.asOf) >= span) { m.stale++; continue; }
+      if (w.sharedID && latest.get(keyOf(q, w))?.w !== w) continue;
       m.n++;
       const held = w.heldBy && kind !== "u" && kind !== "b";
       if (held) m.held++;
@@ -158,7 +168,7 @@ function mergeQuotas(subs, now = Date.now()) {
   // only one account has it, so no plan read is left out of a window the
   // strip shows (HuanCheng Bai on Discord: a Max's 5 hours with most of
   // it left went unsaid beside two Pros' used up)
-  const shared = new Set([...by.values()].filter((m) => m.n >= 1 && m.n + m.off >= 2).map((m) => m.g));
+  const shared = new Set([...by.values()].filter((m) => m.n >= 1 && (m.w.sharedID || m.w.placement === "summary" || m.n + m.off >= 2)).map((m) => m.g));
   // without: how many accounts of a window's plans don't report it, when
   // it counts some models only (forModels) and they serve one of them. Such
   // a window can be there only while it holds the account or something was
@@ -186,6 +196,9 @@ function mergeQuotas(subs, now = Date.now()) {
     if (m.kind === "u" && m.n + m.off < read.length) continue;
     const { w } = m;
     const out = { name: w.name, family: w.family, pool: w.pool, unit: w.unit, accounts: m.n, unknown: m.stale, held: m.held, how: m.kind[0] };
+    if (w.group) out.group = true;
+    if (w.sharedID) out.shared = true;
+    if (w.placement === "summary" || !w.placement && w.sharedID) out.summary = true;
     if (m.off) out.off = m.off;
     const lack = without(m);
     if (lack) out.without = lack;
@@ -296,7 +309,15 @@ function quotaAll(cards, cls = "", max = Infinity) {
   const room = Math.max(0, max - sums.length), kept = new Set(), planKept = new Set();
   for (const w of rows) if (w.plan != null && !planKept.has(w.plan) && kept.size < room) { planKept.add(w.plan); kept.add(w); }
   for (const w of rows) if (kept.size < room) kept.add(w);
+  // Only suppress a row that actually fits in this strip. A lone key,
+  // a partial reading or a truncated strip must keep its own figures.
+  const shown = new Set();
+  box.account = (q) => {
+    if (!shown.size || q.off || !q.windows?.some((w) => w.group && shown.has(w.name))) return q;
+    return { ...q, windows: q.windows.filter((w) => !w.group || !shown.has(w.name)) };
+  };
   for (const w of [...rows.filter((w) => kept.has(w)), ...sums.slice(0, max)]) {
+    if (w.summary) shown.add(w.name);
     const item = el("span", "quota-all-w");
     const name = winName(w) + (w.plan ? " · " + planName(w.plan) : "");
     item.append(el("span", "quota-all-name", name), el("span", "quota-all-n", quotaText(w)));
@@ -310,7 +331,7 @@ function quotaAll(cards, cls = "", max = Infinity) {
     if (w.runsOut) item.append(el("span", "quota-all-out", t("{n} expire within 7 days", { n: countFormat.format(w.runsOut) + (w.unit ? " " + t(w.unit) : "") })));
     item.title = tipLines(
       name + " · " + quotaText(w),
-      w.one ? "" : w.accounts > 1 ? t(w.how === "p" ? "The mean of {n} accounts on one plan" : w.how === "u" ? "Unlimited on each of {n} accounts" : "Added up over {n} accounts", { n: w.accounts }) : t("One account's alone"),
+      w.shared ? t("Shared quota") : w.one ? "" : w.accounts > 1 ? t(w.how === "p" ? "The mean of {n} accounts on one plan" : w.how === "u" ? "Unlimited on each of {n} accounts" : "Added up over {n} accounts", { n: w.accounts }) : t("One account's alone"),
       w.without && t("{n} more have no data for it: left out", { n: w.without }),
       w.seats && t("{n} accounts in a shared workspace: its credits are counted once", { n: w.seats }),
       w.off && t("{n} more serve none of its models: left out", { n: w.off }),

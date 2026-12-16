@@ -73,6 +73,20 @@ window.quotaGroupFields = function (p) {
     ask.append(method, url);
     const period = pill(t("Period"), () => t(PERIODS.find(([v]) => v === (g.period || ""))?.[1] || "None"), (b, show) =>
       openProtoMenu(b, PERIODS.map(([v, name]) => ({ v, name, note: "" })), g.period || "", (v) => { g.period = v; touch(); show(); }, "Period", "sess-menu"));
+    const choice = (label, options, current, pick) => pill(t(label), () => t(options.find(([v]) => v === current())?.[1] || options[0][1]), (b, show) =>
+      openProtoMenu(b, options.map(([v, name]) => ({ v, name, note: "" })), current(), (v) => { pick(v); touch(); show(); }, label, "sess-menu"));
+    const scope = () => !g.sharedBy ? "" : g.sharedBy === "*" ? "*" : "path";
+    const sharedBy = text(g, "sharedBy", "data.account.id");
+    if (g.sharedBy === "*") sharedBy.value = "";
+    const accountField = field(t("Account ID field"), sharedBy);
+    const showField = (on) => accountField.forEach((e) => { e.hidden = !on; });
+    showField(scope() === "path");
+    const scopePick = choice("Quota scope", [["", "Per key"], ["*", "All keys together"], ["path", "By account ID"]], scope, (v) => {
+      g.sharedBy = v === "path" ? sharedBy.value || "data.account.id" : v;
+      if (v === "path") sharedBy.value = g.sharedBy;
+      showField(v === "path");
+    });
+    const placement = choice("Show quota on", [["", "Auto"], ["account", "Account only"], ["summary", "Summary only"], ["both", "Summary and accounts"]], () => g.placement || "", (v) => { g.placement = v; });
     const ids = () => [...new Set([...(p?.models || []).map((m) => m.id), ...(g.models || [])])];
     const models = pill(t("Models"), () => !g.models?.length ? t("All models") : g.models.length === 1 ? g.models[0] : t("{n} models", { n: g.models.length }), (b, show) =>
       openProtoMenu(b, [{ v: "", name: "All models", note: "" }, ...ids().map((id) => ({ v: id, name: id, literalName: true, note: "" }))], g.models || [], (v) => { g.models = v; touch(); show(); }, "Models", "sess-menu", "left", true, ids().length > 8 ? "Search models" : ""));
@@ -84,6 +98,11 @@ window.quotaGroupFields = function (p) {
     const pct = el("div", "pair qg-alert");
     pct.append(alert, el("span", "qg-pct", "%"));
     inner.append(...field(t("URL"), ask), ...text(g, "reset", "data.month.resets_at", t("Resets at")), ...field(t("Period"), period), ...field(t("Models"), models), ...field(t("Alert at"), pct));
+    inner.append(...field(t("Quota scope"), scopePick), ...accountField, ...field(t("Show quota on"), placement));
+    const [login, loginFields] = advFold({ cls: "qg-login", inner: "qg-in", label: t("Query login") });
+    loginFields.append(...text(g, "loginPath", "/login", t("Login path")), ...text(g, "keyField", "apiKey", t("Key field")),
+      ...text(g, "tokenField", "data.token", t("Token field")), ...text(g, "tokenHeader", "X-Session", t("Token header")));
+    inner.append(login);
     c.append(top, grid, el("div", "bal-res qg-res"), fold);
     return c;
   };

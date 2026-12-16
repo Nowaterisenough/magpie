@@ -16411,7 +16411,7 @@ function renderQuotas(lazy) {
       // was, whichever way the meters under it grow or shrink
       const history = !brief && quotaHistoryView(sub);
       const shownSub = history ? quotaHistoryCard(sub, history) : sub;
-      const [meters, every] = history ? [quotaWindows(shownSub), null] : familyQuota(sub);
+      const [meters, every] = history ? [quotaWindows(shownSub), null] : familyQuota(all && !into ? all.account(sub) : sub);
       // of several, each account a card of its own in the provider's
       // (normalcoder_ on X: a hairline between them didn't tell them
       // apart); a provider's keys, a balance a line, stay lines
@@ -17832,7 +17832,7 @@ function renderPanelQuota(lazy) {
     // the accounts in full; none of them, the one in sight; folded, none
     const shut = all && quotaAllFolded(qs[0].provider);
     const full = qs.length > 1 ? qs.filter((q) => usageAcctOpen(q, qs)) : qs;
-    if (!shut) for (const q of full.length ? full : [usageShown(qs)]) g.append(panelCard(q, first && sameUser(q.user, first.user)));
+    if (!shut) for (const q of full.length ? full : [usageShown(qs)]) g.append(panelCard(all ? all.account(q) : q, first && sameUser(q.user, first.user)));
     if (qs.length > 1 && !shut) g.append(usageMore(qs, "pq-more"));
     panelFrom(box, qs[0]).append(g);
   }

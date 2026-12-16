@@ -1323,15 +1323,27 @@ func readBalanceTime(b []byte, path string) (string, error) {
 	return t.Format("2006-01-02"), nil
 }
 
+// readBalanceValue looks up one scalar using the balance expression syntax.
+func readBalanceValue(b []byte, path string) (any, error) {
+	var reply any
+	if err := json.Unmarshal(b, &reply); err != nil {
+		return nil, errors.New("the reply is not JSON")
+	}
+	e := &balanceExpr{src: path, reply: reply}
+	values, _, err := e.all(path)
+	if err != nil {
+		return nil, err
+	}
+	if len(values) != 1 || values[0] == nil {
+		return nil, fmt.Errorf("expected exactly one value at %q in the reply", path)
+	}
+	return values[0], nil
+}
+
 // readBalanceClock is the time at path in the reply b (balanceClock).
 func readBalanceClock(b []byte, path string) (time.Time, error) {
 	path = strings.TrimSpace(path)
-	var reply any
-	if err := json.Unmarshal(b, &reply); err != nil {
-		return time.Time{}, errors.New("the reply is not JSON")
-	}
-	e := &balanceExpr{src: path, reply: reply}
-	v, err := e.at(path)
+	v, err := readBalanceValue(b, path)
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -1953,10 +1965,11 @@ func balanceReadSeen(ctx context.Context, p Provider, seen *balanceSeen) (amount
 // balanceSeen is what balanceReadMain asked and was told, for the quota
 // groups read beside it: the provider as asked, its query, and the reply.
 type balanceSeen struct {
-	p    Provider
-	src  balanceSource
-	body []byte
-	set  bool
+	shared *sharedGroupReads
+	p      Provider
+	src    balanceSource
+	body   []byte
+	set    bool
 	// plan is a sub2api key's subscription plan, when its reply told
 	// one (readSub2APIPlan), for its card's plan and end
 	plan *sub2APIPlan
@@ -2116,6 +2129,11 @@ func balanceAsk(ctx context.Context, p Provider, src balanceSource, u, method st
 			req.Header.Set(k, withBalanceKey(v, p.Key, false))
 		}
 	}
+	return sendBalanceRequest(req, p, src, false)
+}
+
+func sendBalanceRequest(req *http.Request, p Provider, src balanceSource, private bool) ([]byte, error) {
+	ctx := req.Context()
 	req.Header.Set("Accept", "application/json")
 	if err := balanceReadLimits.take(ctx, req.URL.String()); err != nil {
 		return nil, err
@@ -2137,7 +2155,13 @@ func balanceAsk(ctx context.Context, p Provider, src balanceSource, u, method st
 	} else {
 		balanceReadLimits.clear(req.URL.String())
 	}
+	if private && res.StatusCode >= 300 {
+		return nil, errors.New(res.Status)
+	}
 	if msg, refused := balanceRefusal(b); refused {
+		if private {
+			return nil, errors.New("quota query declined")
+		}
 		// said as the relay says it, whatever the status: not a field
 		// missing from a reply that was never the balance
 		msg = newAPIUserHint(msg)
@@ -2405,6 +2429,7 @@ func KeyBalances(ctx context.Context) []SubscriptionQuota {
 	out := make([]SubscriptionQuota, len(jobs))
 	var wg sync.WaitGroup
 	var slots keySlots
+	var shared sharedGroupReads
 	for i, j := range jobs {
 		wg.Add(1)
 		go func() {
@@ -2434,7 +2459,7 @@ func KeyBalances(ctx context.Context) []SubscriptionQuota {
 			if j.account {
 				j.p = keyAccountQuery(ctx, j.p)
 			}
-			var seen balanceSeen
+			seen := balanceSeen{shared: &shared}
 			amount, parts, split, ws, wide, _, err := balanceReadSeen(ctx, j.p, &seen)
 			if seen.plan != nil {
 				// a sub2api key's subscription: its name and end in the

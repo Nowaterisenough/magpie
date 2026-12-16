@@ -70,6 +70,8 @@ func TestQuotaSpanCarriesEveryWindowField(t *testing.T) {
 		"modelsOff": "the GUI's Overview and menu bar, by this magpie's account lists (WithModelsOff)",
 		"forModels": "the GUI's Routing seats, by this magpie's account lists (WithModelScope)",
 		"alertAt":   "the usage alert's own share (dueAlerts)",
+		"sharedID":  "the GUI groups readings locally within this provider",
+		"placement": "the GUI's local card layout",
 		// whether a plugin is installed and signed in is this magpie's,
 		// so a report's reader links none
 		"plugin":     "the Usage page's link to a plugin, by this magpie's plugins (quotaPlugin)",
